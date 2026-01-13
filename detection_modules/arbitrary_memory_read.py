@@ -2,6 +2,15 @@
 from .base_module import DetectionModule
 from z3 import Solver, Int, Bool, sat
 import re
+import sys
+import os
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+from neutron.detection.helpers import (
+    ConfidenceCalculator,
+    ConfidenceIndicator,
+    ContextAnalyzer
+)
+
 import logging
 
 # Set up logging
@@ -33,6 +42,12 @@ class ArbitraryMemoryReadDetector(DetectionModule):
         # User-controlled sources
         "strtol", "strtoul", "atoi", "atol", "atoll"  # Parsed numbers
     }
+
+    def __init__(self):
+        """Initialize detector with helper utilities."""
+        super().__init__()
+        self.confidence_calc = ConfidenceCalculator(base_confidence=0.75)
+        self.context_analyzer = ContextAnalyzer(window_size=15)
 
     def _extract_buffer_size(self, var_type: str) -> int:
         """Extract buffer size from type (e.g., 'char[32]' -> 32)."""

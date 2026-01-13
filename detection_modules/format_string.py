@@ -2,6 +2,15 @@
 from .base_module import DetectionModule
 from z3 import Solver, String, Bool, sat
 import re
+import sys
+import os
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+from neutron.detection.helpers import (
+    ConfidenceCalculator,
+    ConfidenceIndicator,
+    ContextAnalyzer,
+    PatternMatcher
+)
 
 class FormatStringDetector(DetectionModule):
     FORMAT_FUNCTIONS = {
@@ -32,6 +41,24 @@ class FormatStringDetector(DetectionModule):
         "%hd", "%hu", "%hx", "%ho", "%hn", "%hhn",
         "%ld", "%lu", "%lx", "%lo", "%ln", "%lln"
     }
+
+    # Safe format string patterns (known benign)
+    SAFE_FORMAT_PATTERNS = [
+        r'^"[^%]*"$',  # No format specifiers
+        r'^"(%[sdxpfgieEGaA])+\\n?"$',  # Only safe specifiers with optional newline
+        r'^"[^"]*: %[sd]\\n"$',  # Simple error messages
+    ]
+
+    def __init__(self):
+        """Initialize format string detector with helper utilities."""
+        super().__init__()
+        self.confidence_calc = ConfidenceCalculator(base_confidence=0.75)
+        self.context_analyzer = ContextAnalyzer(window_size=10)
+        self.pattern_matcher = PatternMatcher()
+
+        # Add safe patterns to pattern matcher
+        for pattern in self.SAFE_FORMAT_PATTERNS:
+            self.pattern_matcher.add_negative_pattern(pattern, "Known safe format string")
 
     def gather_constraints(self, solver: Solver, func: dict, options: dict):
         """
@@ -176,6 +203,7 @@ class FormatStringDetector(DetectionModule):
         """
         findings = []
         func_name = func.get("name", "unknown")
+        disasm = func.get("disassembly", [])
 
         if solver.check() == sat:
             model = solver.model()
@@ -185,6 +213,25 @@ class FormatStringDetector(DetectionModule):
                     if f_name != func_name:
                         continue
 
+                    # Check if format string matches safe patterns
+                    if fmt_string:
+                        is_safe, safe_reason = self.pattern_matcher.matches(fmt_string)
+                        if not is_safe and safe_reason:  # Matched negative pattern (safe)
+                            continue
+
+                    # Analyze context for dynamic confidence
+                    addr_idx = next((i for i, instr in enumerate(disasm)
+                                   if instr.get("address") == addr), -1)
+
+                    indicators = []
+                    if addr_idx != -1:
+                        ctx = self.context_analyzer.analyze_context(disasm, addr_idx)
+                        indicators = ctx.get("indicators", [])
+
+                        # Additional indicators
+                        if ctx.get("input_source") == "user_controlled":
+                            indicators.append(ConfidenceIndicator.TAINT_CONFIRMED)
+
                     severity = "HIGH"
                     message = f"Potential format string vulnerability in call to {target}: {reason}"
 
@@ -193,13 +240,14 @@ class FormatStringDetector(DetectionModule):
                         if model.eval(Bool(f"{func_name}_{addr}_fmt_missing"), model_completion=True):
                             severity = "CRITICAL"
                             message = f"Format string missing in call to {target} (e.g., {target}(user_input))"
+                            indicators.append(ConfidenceIndicator.MULTIPLE_INDICATORS)
 
                     elif reason == "tainted format string":
                         # If any dangerous spec var is true => escalate severity
                         has_dangerous = False
                         for spec in self.DANGEROUS_SPECIFIERS:
                             spec_var = f"{func_name}_{addr}_has_{spec.replace('%', '')}"
-                            # Check if it’s declared and true
+                            # Check if it's declared and true
                             if spec_var in [d.name() for d in model.decls()] and \
                                model.eval(Bool(spec_var), model_completion=True):
                                 has_dangerous = True
@@ -207,14 +255,19 @@ class FormatStringDetector(DetectionModule):
                         if has_dangerous:
                             severity = "CRITICAL"
                             message += " (may include write-capable specifier like %n)"
+                            indicators.append(ConfidenceIndicator.MULTIPLE_INDICATORS)
 
                     elif reason == "literal format string with %n":
                         severity = "CRITICAL"
                         message += f" (format: '{fmt_string}')"
+                        indicators.append(ConfidenceIndicator.MULTIPLE_INDICATORS)
 
                     elif reason == "argument count mismatch":
                         # Optionally provide detail
                         message += f" (format: '{fmt_string}')"
+
+                    confidence = self.confidence_calc.calculate(indicators)
+                    message += f" (confidence: {confidence:.2f})"
 
                     finding_key = (func_name, addr, reason)
                     if finding_key not in reported:
@@ -225,13 +278,27 @@ class FormatStringDetector(DetectionModule):
                             "vulnerability": "Format String Issue",
                             "message": message,
                             "severity": severity,
+                            "confidence": confidence,
                             "address": addr,
                             "file": options.get("binary_path", "N/A"),
-                            "context": context
+                            "context": context,
+                            "cwe": "CWE-134",
+                            "remediation": self._get_remediation(target, reason)
                         })
                         reported.add(finding_key)
 
                 del self._potential_findings  # Clean up
 
         return findings
+
+    def _get_remediation(self, target: str, reason: str) -> str:
+        """Generate remediation guidance."""
+        if reason == "missing format string":
+            return f"Always provide a format string literal as first argument to {target}. Use {target}(\"%s\", user_input) instead of {target}(user_input)."
+        elif reason == "tainted format string":
+            return f"Never use user-controlled format strings. Replace with static format: {target}(\"%s\", user_input) or use safe formatting functions."
+        elif "with %n" in reason:
+            return "Remove %n specifier which allows arbitrary memory writes. Use return values or safe output methods instead."
+        else:
+            return f"Ensure format string matches argument count. Use compiler warnings (-Wformat) and validate format strings at compile time."
 

@@ -1,0 +1,66 @@
+# Neutron Configuration File
+# Copy this to neutron.yaml and customize for your environment
+
+# Ghidra configuration
+ghidra:
+  install_path: /opt/ghidra/ghidra_11.3.1_PUBLIC
+  # analyze_headless: /opt/ghidra/ghidra_11.3.1_PUBLIC/support/analyzeHeadless  # Auto-detected
+  # scripts_dir: ./ghidra_scripts  # Auto-detected
+  project_dir: /tmp/neutron_ghidra_projects
+  timeout: 300  # seconds
+
+# Android SDK configuration
+android:
+  sdk_root: ~/Android/Sdk  # Or set ANDROID_SDK_ROOT environment variable
+  # platform_tools: ~/Android/Sdk/platform-tools  # Auto-detected
+  # emulator: ~/Android/Sdk/emulator/emulator  # Auto-detected
+  adb: adb
+  avd_name: neutron_test_avd
+  system_image: system-images;android-30;google_apis;x86_64
+  emulator_timeout: 300
+
+# Frida configuration
+frida:
+  version: 16.4.2
+  server_arch: x86_64
+  # hooks_script: ./frida_hooks.js  # Auto-detected
+
+# Analysis configuration
+analysis:
+  # Output directories
+  output_dir: ./neutron_output
+  temp_dir: /tmp/neutron_temp
+  apk_extract_dir: ./neutron_output/apk_extract
+  apk_smali_dir: ./neutron_output/apk_smali
+
+  # Analysis options
+  max_findings: 1000
+  min_severity: null  # null, LOW, MEDIUM, HIGH, or CRITICAL
+  enable_graph_generation: false
+  enable_source_mapping: true
+  verbose: false
+
+  # Detection modules
+  # modules_dir: ./detection_modules  # Auto-detected
+  enabled_modules: []  # Empty = all modules enabled
+  disabled_modules: []  # List modules to disable
+
+  # Performance
+  parallel_analysis: true
+  max_workers: 4
+  cache_results: true
+  cache_dir: ./neutron_output/cache
+
+# MITM proxy configuration
+mitm:
+  enabled: false
+  port: 8080
+  # script_path: ./mitm_script.py  # Auto-detected
+  log_file: ./neutron_output/mitmproxy.log
+
+# Logging configuration
+logging:
+  level: INFO  # DEBUG, INFO, WARNING, ERROR, CRITICAL
+  log_file: ./neutron_output/neutron.log
+  console_output: true
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"

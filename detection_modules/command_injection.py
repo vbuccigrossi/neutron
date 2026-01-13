@@ -3,6 +3,15 @@ from .base_module import DetectionModule
 from z3 import Solver, String, Bool, sat
 import re
 import logging
+import sys
+import os
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+from neutron.detection.helpers import (
+    ConfidenceCalculator,
+    ConfidenceIndicator,
+    ContextAnalyzer,
+    PatternMatcher
+)
 
 # Set up logging
 logging.basicConfig(level=logging.DEBUG)
@@ -28,6 +37,24 @@ class CommandInjectionDetector(DetectionModule):
         "strlen", "strncmp", "strncasecmp"  # Length/bounds checks
     }
     STRING_BUILDERS = {"sprintf", "snprintf", "strcat", "strncat", "strcpy", "strncpy"}
+
+    # Safe command patterns (known benign)
+    SAFE_COMMAND_PATTERNS = [
+        r'^(ls|pwd|date|whoami|id)$',  # Simple read-only commands
+        r'^/usr/bin/[a-zA-Z0-9_-]+$',  # Absolute paths without args
+        r'^echo\s+["\'][^;|&`$]*["\']$',  # Echo with quoted literals
+    ]
+
+    def __init__(self):
+        """Initialize command injection detector with helper utilities."""
+        super().__init__()
+        self.confidence_calc = ConfidenceCalculator(base_confidence=0.80)
+        self.context_analyzer = ContextAnalyzer(window_size=20)
+        self.pattern_matcher = PatternMatcher()
+
+        # Add safe patterns to pattern matcher
+        for pattern in self.SAFE_COMMAND_PATTERNS:
+            self.pattern_matcher.add_negative_pattern(pattern, "Known safe command")
 
     def gather_constraints(self, solver: Solver, func: dict, options: dict):
         func_name = func.get("name", "unknown")
@@ -202,6 +229,7 @@ class CommandInjectionDetector(DetectionModule):
         findings = []
         func_name = func.get("name", "unknown")
         reported = set()
+        disasm = func.get("disassembly", [])
 
         if solver.check() == sat:
             model = solver.model()
@@ -209,17 +237,42 @@ class CommandInjectionDetector(DetectionModule):
                 for f_name, addr, sink, cmd_arg, source_func, source_addr, direct in self._potential_findings:
                     if f_name != func_name:
                         continue
-                    
+
+                    # Check if command matches safe patterns
+                    is_safe, safe_reason = self.pattern_matcher.matches(str(cmd_arg))
+                    if not is_safe and safe_reason:  # Matched negative pattern (safe)
+                        continue
+
+                    # Analyze context for dynamic confidence
+                    addr_idx = next((i for i, instr in enumerate(disasm)
+                                   if instr.get("address") == addr), -1)
+
+                    indicators = []
+                    if addr_idx != -1:
+                        ctx = self.context_analyzer.analyze_context(disasm, addr_idx)
+                        indicators = ctx.get("indicators", [])
+
+                        # Additional indicators
+                        if not ctx.get("has_sanitization"):
+                            indicators.append(ConfidenceIndicator.USER_INPUT_DETECTED)
+                        if source_func in {"getenv", "argv"}:
+                            indicators.append(ConfidenceIndicator.TAINT_CONFIRMED)
+
                     has_metas = Bool(f"{func_name}_{addr}_metas")
-                    message = f"Command injection in {sink}: unsanitized input '{cmd_arg}' from {source_func}"
+                    if has_metas in model and model.eval(has_metas, model_completion=True):
+                        indicators.append(ConfidenceIndicator.MULTIPLE_INDICATORS)
+
+                    confidence = self.confidence_calc.calculate(indicators)
+
+                    message = f"Command injection in {sink}: unsanitized input '{cmd_arg}' from {source_func} (confidence: {confidence:.2f})"
                     severity = "CRITICAL" if direct else "HIGH"
-                    
+
                     if has_metas in model and model.eval(has_metas, model_completion=True):
                         message += " (contains shell metacharacters)"
                         severity = "CRITICAL"
                     elif not direct:
                         message += " (indirect taint via string construction)"
-                    
+
                     finding_key = (func_name, addr, cmd_arg)
                     if finding_key not in reported:
                         context = self._get_context(func, addr, options.get("binary_path", "N/A"))
@@ -228,14 +281,27 @@ class CommandInjectionDetector(DetectionModule):
                             "vulnerability": "Command Injection",
                             "message": message,
                             "severity": severity,
+                            "confidence": confidence,
                             "address": addr,
                             "file": options.get("binary_path", "N/A"),
-                            "context": context
+                            "context": context,
+                            "cwe": "CWE-78",
+                            "remediation": self._get_remediation(sink, source_func)
                         })
                         reported.add(finding_key)
                 del self._potential_findings
 
         return findings
+
+    def _get_remediation(self, sink: str, source: str) -> str:
+        """Generate remediation guidance."""
+        base = f"Avoid {sink} with user input from {source}. "
+        if sink == "system":
+            return base + "Use execve() with argument array instead of shell interpolation. Validate/whitelist all inputs."
+        elif sink in {"popen", "ShellExecute"}:
+            return base + "Use direct process execution APIs without shell. Implement strict input validation and whitelisting."
+        else:
+            return base + "Replace with safe API calls. If unavoidable: validate inputs against whitelist, escape shell metacharacters, use minimal privileges."
 
 def disasm_for_addr(disasm: list, addr: str) -> str:
     for instr in disasm:

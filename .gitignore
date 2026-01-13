@@ -1,0 +1,90 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+.Python
+*.manifest
+*.spec
+pip-log.txt
+pip-delete-this-directory.txt
+.venv/
+venv/
+ENV/
+env/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+*.cover
+.hypothesis/
+.tox/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Neutron specific
+neutron_output/
+apk_extract/
+apk_smali/
+*.apk
+*.jar
+*.dex
+*.so
+data.json
+gadgets.txt
+logcat.txt
+mitmproxy.log
+mitmproxy_out.log
+frida-server*
+neutron.yaml
+!neutron.yaml.example
+
+# Temporary files
+/tmp/
+*.tmp
+*.log
+*.cache
+
+# Analysis artifacts
+*.json
+!pyproject.json
+analysis_result.json
+output.json
+
+# Android SDK
+commandlinetools-*.zip
+
+# Ghidra
+/tmp/neutron_ghidra_projects/
+neutron_functions*.json
+
+# Documentation
+docs/_build/
+docs/_static/
+docs/_templates/
+
+# mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Type checking
+.pyre/
+.pytype/
+
+# Claude Code files
+.claude/
+CLAUDE.md
+CLAUDE.local.md

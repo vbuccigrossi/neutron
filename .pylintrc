@@ -1,0 +1,40 @@
+[MASTER]
+ignore=CVS,.git,__pycache__,.venv,venv,build,dist,apk_extract,apk_smali,tests/openssl
+jobs=4
+persistent=yes
+suggestion-mode=yes
+
+[MESSAGES CONTROL]
+disable=
+    C0103,  # Invalid name
+    C0114,  # Missing module docstring
+    C0115,  # Missing class docstring
+    C0116,  # Missing function docstring
+    R0903,  # Too few public methods
+    R0913,  # Too many arguments
+    W0212,  # Access to protected member
+    C0301,  # Line too long (handled by black)
+    R0801,  # Similar lines (duplicated code)
+    W0511,  # TODO comments
+    R0914,  # Too many local variables
+    R0912,  # Too many branches
+    R0915,  # Too many statements
+
+[FORMAT]
+max-line-length=100
+indent-string='    '
+
+[BASIC]
+good-names=i,j,k,ex,Run,_,fp,f,e,ax,fn,op
+
+[DESIGN]
+max-args=8
+max-attributes=15
+max-locals=20
+max-branches=15
+max-statements=60
+
+[SIMILARITIES]
+min-similarity-lines=10
+ignore-comments=yes
+ignore-docstrings=yes

@@ -12,7 +12,6 @@ class SourceCodeMapper:
         self.source_dir = source_dir
         self.symbol_map = {}
         self._load_symbol_info()
-        print(f"[DEBUG] Initialized with source_dir: {self.source_dir}, symbol_map: {self.symbol_map}")
 
     def _load_symbol_info(self):
         """Load function symbols with sizes."""
@@ -32,8 +31,6 @@ class SourceCodeMapper:
                         "lines": {},
                         "file": "Unknown"
                     }
-                    print(f"[DEBUG] Added symbol: {addr} -> {name.strip()} (size: {size})")
-            print(f"[DEBUG] Symbol map after symbols: {self.symbol_map}")
         except Exception as e:
             logger.error(f"Failed to load symbol info: {e}")
 
@@ -50,12 +47,10 @@ class SourceCodeMapper:
             # are bigger than max_sym by more than, say, 0x1000, assume
             # there's a 0x100000 offset:
             if addr_int > max_sym + 0x1000:
-                print(f"[DEBUG] Address {hex(addr_int)} is way above max symbol {hex(max_sym)}, subtracting 0x100000")
                 addr_int -= 0x100000
                 # Update the hex string for addr2line
                 addr_hex = format(addr_int, 'x')
 
-        print(f"[DEBUG] Mapping address: {address} -> {hex(addr_int)}")
 
         # 2) Find the containing or closest function in self.symbol_map
         closest_func = None
@@ -91,7 +86,6 @@ class SourceCodeMapper:
             capture_output=True, text=True
         )
         lines = result.stdout.strip().splitlines()
-        print(f"[DEBUG] addr2line output: {lines}")
 
         source_file = "Unknown"
         line_num = 0

@@ -2,6 +2,15 @@
 from .base_module import DetectionModule
 from z3 import Solver, Bool, sat
 import re
+import sys
+import os
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+from neutron.detection.helpers import (
+    ConfidenceCalculator,
+    ConfidenceIndicator,
+    ContextAnalyzer
+)
+
 import logging
 
 # Set up logging
@@ -12,6 +21,12 @@ class UninitializedMemoryDetector(DetectionModule):
     INIT_FUNCTIONS = {"memset", "calloc", "bzero"}  # Explicit initializers
     READ_OPS = {"MOV", "CMP", "TEST", "LEA"}  # Ops that read memory
     SENSITIVE_FUNCTIONS = {"RAND_bytes", "EVP_EncryptInit", "SSL_new", "BIO_new"}  # Crypto-related
+
+    def __init__(self):
+        """Initialize detector with helper utilities."""
+        super().__init__()
+        self.confidence_calc = ConfidenceCalculator(base_confidence=0.7)
+        self.context_analyzer = ContextAnalyzer(window_size=12)
 
     def gather_constraints(self, solver: Solver, func: dict, options: dict):
         func_name = func.get("name", "unknown")

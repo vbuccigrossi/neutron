@@ -2,6 +2,15 @@
 from .base_module import DetectionModule
 from z3 import Solver, Int, Bool, sat
 import re
+import sys
+import os
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+from neutron.detection.helpers import (
+    ConfidenceCalculator,
+    ConfidenceIndicator,
+    ContextAnalyzer
+)
+
 import logging
 
 # Set up logging
@@ -11,6 +20,12 @@ logger = logging.getLogger(__name__)
 class IntegerOverflowDetector(DetectionModule):
     ARITHMETIC_OPS = {"ADD", "SUB", "MUL", "IMUL"}  # Focus on common overflow-prone ops
     IMPACT_FUNCTIONS = {"malloc", "calloc", "realloc", "memcpy", "memmove", "strcpy", "strncpy"}
+
+    def __init__(self):
+        """Initialize detector with helper utilities."""
+        super().__init__()
+        self.confidence_calc = ConfidenceCalculator(base_confidence=0.75)
+        self.context_analyzer = ContextAnalyzer(window_size=15)
 
     def gather_constraints(self, solver: Solver, func: dict, options: dict):
         func_name = func.get("name", "unknown")

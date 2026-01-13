@@ -1,6 +1,15 @@
 # detection_modules/toctou.py
 from .base_module import DetectionModule
 from z3 import Solver, Bool, sat
+import sys
+import os
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+from neutron.detection.helpers import (
+    ConfidenceCalculator,
+    ConfidenceIndicator,
+    ContextAnalyzer
+)
+
 import logging
 
 # Set up logging
@@ -23,6 +32,12 @@ class TOCTOUDetector(DetectionModule):
         "pthread_mutex_lock", "pthread_mutex_unlock",     # Thread locks
         "sem_wait", "sem_post", "EnterCriticalSection"    # Semaphores
     }
+
+    def __init__(self):
+        """Initialize detector with helper utilities."""
+        super().__init__()
+        self.confidence_calc = ConfidenceCalculator(base_confidence=0.7)
+        self.context_analyzer = ContextAnalyzer(window_size=12)
 
     def gather_constraints(self, solver: Solver, func: dict, options: dict):
         func_name = func.get("name", "unknown")

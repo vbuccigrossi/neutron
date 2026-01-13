@@ -1,6 +1,14 @@
 # detection_modules/buffer_overflow.py
 from .base_module import DetectionModule
 from z3 import Solver, Int, Bool, If, And, sat
+import sys
+import os
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+from neutron.detection.helpers import (
+    ConfidenceCalculator,
+    ConfidenceIndicator,
+    ContextAnalyzer
+)
 
 # detection_modules/buffer_overflow.py (updated UNSAFE_FUNCTIONS)
 class BufferOverflowDetector(DetectionModule):
@@ -11,20 +19,26 @@ class BufferOverflowDetector(DetectionModule):
         "gets", "fgets",  # fgets can overflow if size arg is mishandled
         "strdup", "strndup",  # Allocation-based, but can overflow if input is too large
         "wcscpy", "wcsncpy", "wcscat", "wcsncat",  # Wide-character versions
-        
+
         # Memory functions
         "memcpy", "memmove", "bcopy", "memccpy",
         "memset",  # Can overflow if size exceeds buffer
-        
+
         # Input functions
         "scanf", "__isoc99_scanf", "fscanf", "__isoc99_fscanf",
         "sscanf", "__isoc99_sscanf", "vscanf", "vfscanf", "vsscanf",
         "read", "fread",  # Raw input can overflow if unchecked
-        
+
         # Misc
         "strlcpy", "strlcat",  # Safer, but can truncate or overflow if misused
         "rawmemchr", "strchr", "strrchr"  # Can lead to overflows in pointer misuse
     }
+
+    def __init__(self):
+        """Initialize buffer overflow detector with helper utilities."""
+        super().__init__()
+        self.confidence_calc = ConfidenceCalculator(base_confidence=0.75)
+        self.context_analyzer = ContextAnalyzer(window_size=15)
 
     def _extract_buffer_size(self, var_type: str) -> int:
         try:
@@ -137,11 +151,12 @@ class BufferOverflowDetector(DetectionModule):
         func_name = func.get("name", "unknown")
         variables = func.get("variables", {})
         calls = func.get("calls", [])
-    
+        disasm = func.get("disassembly", [])
+
         if solver.check() == sat:
             model = solver.model()
             reported = set()
-            
+
             # Function call-based overflows
             for decl in model.decls():
                 if "input_len" in decl.name():
@@ -149,7 +164,7 @@ class BufferOverflowDetector(DetectionModule):
                     var_name = decl.name().split("_")[1]
                     var_info = variables.get(var_name, {})
                     buf_size = self._extract_buffer_size(var_info.get("type", ""))
-                    
+
                     if buf_size is not None and input_len > buf_size:
                         for call in calls:
                             target = call.get("target", "")
@@ -160,21 +175,43 @@ class BufferOverflowDetector(DetectionModule):
                                              "scanf", "__isoc99_scanf", "fscanf", "__isoc99_fscanf",
                                              "sscanf", "__isoc99_sscanf", "vscanf", "vfscanf", "vsscanf"} or
                                     (copy_size is not None and copy_size > buf_size)):
-                                    message = f"Input length {input_len} exceeds buffer '{var_name}' size {buf_size} in call to {target}"
+
+                                    # Analyze context for dynamic confidence
+                                    addr_idx = next((i for i, instr in enumerate(disasm)
+                                                   if instr.get("address") == call_addr), -1)
+
+                                    indicators = []
+                                    if addr_idx != -1:
+                                        ctx = self.context_analyzer.analyze_context(disasm, addr_idx)
+                                        indicators = ctx.get("indicators", [])
+
+                                        # Additional indicators
+                                        if ctx.get("input_source") == "user_controlled":
+                                            indicators.append(ConfidenceIndicator.TAINT_CONFIRMED)
+                                        if input_len - buf_size > 16:  # Severe overflow
+                                            indicators.append(ConfidenceIndicator.MULTIPLE_INDICATORS)
+
+                                    confidence = self.confidence_calc.calculate(indicators)
+
+                                    message = f"Input length {input_len} exceeds buffer '{var_name}' size {buf_size} in call to {target} (confidence: {confidence:.2f})"
                                     finding_key = (func_name, var_name, call_addr)
                                     context = self._get_context(func, call_addr, options.get("binary_path", "N/A"))
+
                                     if finding_key not in reported:
                                         findings.append({
                                             "function": func_name,
                                             "vulnerability": "Buffer Overflow",
                                             "message": message,
                                             "severity": "CRITICAL" if input_len - buf_size > 8 else "HIGH",
+                                            "confidence": confidence,
                                             "address": call_addr,
                                             "file": options.get("binary_path", "N/A"),
-                                            "context": context
+                                            "context": context,
+                                            "cwe": "CWE-120",
+                                            "remediation": self._get_remediation(target, var_name, buf_size)
                                         })
                                         reported.add(finding_key)
-    
+
             # Implicit overflows (pointers, loops)
             if hasattr(self, "_potential_findings"):
                 for f_name, v_name, addr, reason in self._potential_findings:
@@ -183,19 +220,44 @@ class BufferOverflowDetector(DetectionModule):
                         if buf_size:
                             input_len = max([model[d].as_long() for d in model.decls() if v_name in d.name() and "input_len" in d.name()] + [0])
                             if input_len > buf_size:
-                                message = f"Input length {input_len} exceeds buffer '{v_name}' size {buf_size} due to {reason}"
+                                # Context analysis
+                                addr_idx = next((i for i, instr in enumerate(disasm)
+                                               if instr.get("address") == addr), -1)
+
+                                indicators = []
+                                if addr_idx != -1:
+                                    ctx = self.context_analyzer.analyze_context(disasm, addr_idx)
+                                    indicators = ctx.get("indicators", [])
+
+                                confidence = self.confidence_calc.calculate(indicators)
+
+                                message = f"Input length {input_len} exceeds buffer '{v_name}' size {buf_size} due to {reason} (confidence: {confidence:.2f})"
                                 finding_key = (func_name, v_name, addr)
+                                context = self._get_context(func, addr, options.get("binary_path", "N/A"))
+
                                 if finding_key not in reported:
                                     findings.append({
                                         "function": func_name,
                                         "vulnerability": "Buffer Overflow",
                                         "message": message,
                                         "severity": "CRITICAL" if input_len - buf_size > 8 else "HIGH",
+                                        "confidence": confidence,
                                         "address": addr,
                                         "file": options.get("binary_path", "N/A"),
-                                        "context": context
+                                        "context": context,
+                                        "cwe": "CWE-120",
+                                        "remediation": self._get_remediation("", v_name, buf_size)
                                     })
                                     reported.add(finding_key)
                 del self._potential_findings  # Clean up
-    
-        return findings 
+
+        return findings
+
+    def _get_remediation(self, func_name: str, var_name: str, buf_size: int) -> str:
+        """Generate remediation guidance."""
+        if func_name in {"strcpy", "strcat", "sprintf", "gets"}:
+            return f"Replace {func_name} with safer alternatives: strncpy/strncat/snprintf with size {buf_size}, or use bounds-checked wrappers"
+        elif func_name in {"memcpy", "memmove", "read", "fread"}:
+            return f"Validate input size before {func_name}: ensure size <= {buf_size} bytes"
+        else:
+            return f"Add bounds checking before writing to '{var_name}': validate size <= {buf_size} bytes" 
